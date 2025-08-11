@@ -37,6 +37,30 @@ class EnhancedSearchCoordinator:
         self.instagram_client = instagram_client
         self.youtube_client = youtube_client
 
+    def perform_search(self, query: str, session_id: str = None) -> List[Dict[str, Any]]:
+        """Método de compatibilidade para perform_search"""
+        try:
+            # Usa o método principal de busca
+            search_results = self.execute_simultaneous_distinct_search(query, {}, session_id)
+            
+            # Extrai apenas os resultados
+            all_results = []
+            
+            if search_results.get('exa_results'):
+                all_results.extend(search_results['exa_results'])
+            
+            if search_results.get('google_results'):
+                all_results.extend(search_results['google_results'])
+                
+            if search_results.get('other_results'):
+                all_results.extend(search_results['other_results'])
+            
+            return all_results
+            
+        except Exception as e:
+            logger.error(f"❌ Erro em perform_search: {e}")
+            return []
+
     def execute_simultaneous_distinct_search(
         self, 
         base_query: str, 

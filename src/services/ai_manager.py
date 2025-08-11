@@ -310,40 +310,86 @@ class AIManager:
         ]
         response = client.generate_content(prompt, generation_config=config, safety_settings=safety)
         
-        # CORREÇÃO CRÍTICA: Uso correto do response do Gemini
+        # CORREÇÃO CRÍTICA: Acesso robusto ao response do Gemini
         try:
-            # Primeiro tenta acesso direto
-            if hasattr(response, 'text'):
+            # Método 1: Tenta acesso direto ao text
+            try:
                 response_text = response.text
-            # Se falhar, usa o accessor correto
-            elif hasattr(response, 'parts') and response.parts:
-                response_text = ''.join([part.text for part in response.parts if hasattr(part, 'text')])
-            # Se ainda falhar, usa candidates
-            elif response.candidates and len(response.candidates) > 0:
-                candidate = response.candidates[0]
-                if hasattr(candidate, 'content') and candidate.content.parts:
-                    response_text = ''.join([part.text for part in candidate.content.parts if hasattr(part, 'text')])
+                if response_text:
+                    logger.info(f"✅ Gemini 2.5 Pro gerou {len(response_text)} caracteres")
+                    return response_text
                 else:
-                    raise Exception("Candidate sem conteúdo válido")
-            else:
-                raise Exception("Resposta sem conteúdo acessível")
-            
-            if response_text:
-                logger.info(f"✅ Gemini 2.5 Pro gerou {len(response_text)} caracteres")
-                return response_text
-            else:
-                raise Exception("Resposta vazia do Gemini 2.5 Pro")
+                    raise Exception("Resposta vazia do Gemini 2.5 Pro")
+            except AttributeError:
+                # Método 2: Usa response.parts se existir
+                if hasattr(response, 'parts') and response.parts:
+                    text_parts = []
+                    for part in response.parts:
+                        if hasattr(part, 'text') and part.text:
+                            text_parts.append(part.text)
+                    if text_parts:
+                        response_text = ''.join(text_parts)
+                        logger.info(f"✅ Gemini 2.5 Pro (via parts) gerou {len(response_text)} caracteres")
+                        return response_text
+                    else:
+                        raise Exception("Response.parts existe mas sem conteúdo de texto")
+                else:
+                    raise Exception("Response.parts não disponível")
+            except Exception as text_error:
+                logger.warning(f"⚠️ Erro no acesso direto ao text: {text_error}")
                 
-        except Exception as e:
-            logger.error(f"❌ Erro ao extrair texto do Gemini: {e}")
-            # Fallback final
-            if response.candidates and len(response.candidates) > 0:
-                try:
+                # Método 3: Usa candidates (método mais robusto)
+                if response.candidates and len(response.candidates) > 0:
                     candidate = response.candidates[0]
-                    if hasattr(candidate, 'content') and candidate.content.parts:
+                    if hasattr(candidate, 'content') and candidate.content and candidate.content.parts:
                         text_parts = []
                         for part in candidate.content.parts:
                             if hasattr(part, 'text') and part.text:
+                                text_parts.append(part.text)
+                        if text_parts:
+                            response_text = ''.join(text_parts)
+                            logger.info(f"✅ Gemini 2.5 Pro (via candidates) gerou {len(response_text)} caracteres")
+                            return response_text
+                        else:
+                            logger.error("❌ Candidate parts existem mas sem texto")
+                            raise Exception("Candidate parts sem texto válido")
+                    else:
+                        logger.error("❌ Candidate sem content.parts válido")
+                        raise Exception("Candidate inválido")
+                else:
+                    logger.error("❌ Nenhum candidate disponível")
+                    raise Exception("Nenhum candidate na resposta")
+                    
+        except Exception as e:
+            logger.error(f"❌ Erro crítico ao processar resposta Gemini: {e}")
+            
+            # Fallback final: tenta extrair qualquer texto disponível
+            try:
+                if response.candidates and len(response.candidates) > 0:
+                candidate = response.candidates[0]
+                    if hasattr(candidate, 'content') and candidate.content and hasattr(candidate.content, 'parts'):
+                        text_parts = []
+                        for part in candidate.content.parts:
+                            try:
+                                if hasattr(part, 'text') and part.text:
+                                    text_parts.append(part.text)
+                            except:
+                                continue
+                        if text_parts:
+                            response_text = ''.join(text_parts)
+                            logger.info(f"✅ Gemini 2.5 Pro (fallback final) gerou {len(response_text)} caracteres")
+                            return response_text
+                
+                # Se ainda falhar, tenta converter response para string
+                response_str = str(response)
+                if len(response_str) > 100:
+                    logger.warning(f"⚠️ Usando conversão de string como último recurso: {len(response_str)} caracteres")
+                    return response_str[:max_tokens]
+                    
+            except Exception as fallback_error:
+                logger.error(f"❌ Fallback final também falhou: {fallback_error}")
+            
+            raise Exception(f"Falha completa ao extrair resposta do Gemini: {e}")
                                 text_parts.append(part.text)
                         if text_parts:
                             response_text = ''.join(text_parts)
